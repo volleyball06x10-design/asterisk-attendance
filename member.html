@@ -836,19 +836,31 @@
       }
       function renderResetAttendance() {
         const today = todayInJapan();
-        const rows = (data.events || [])
-          .filter((e) => String(e.event_date) >= today)
-          .map((e) => {
-            const status = attendanceStatus(mine[e.id]?.status);
-            if (!status) return "";
-            const start = String(e.start_time || "").slice(0, 5);
-            const end = String(e.end_time || "").slice(0, 5);
-            return `<li>${esc(e.event_date)} ${esc(start)}–${esc(end)} ${esc(e.venue)}<br>${status}</li>`;
-          })
-          .filter(Boolean);
+        const upcoming = [];
+        const past = [];
+        for (const event of data.events || []) {
+          const response = mine[event.id];
+          if (!response) continue;
+          const status = attendanceStatus(response.status) || {
+            no: "不参加",
+            maybe: "未定",
+          }[response.status];
+          if (!status) continue;
+
+          const start = String(event.start_time || "").slice(0, 5);
+          const end = String(event.end_time || "").slice(0, 5);
+          const row = `<li>${esc(event.event_date)} ${esc(start)}–${esc(end)} ${esc(event.venue)}<br>${status}</li>`;
+          if (event.event_date < today) past.push(row);
+          else upcoming.push(row);
+        }
+        past.reverse();
         document.getElementById("resetAttendance").innerHTML =
-          "<h2>今後の出欠</h2>" +
-          (rows.length ? "<ul>" + rows.join("") + "</ul>" : '<p>今後の参加・キャンセル待ちの登録はありません。</p>');
+          "<h2>自分の出欠履歴</h2>" +
+          `<details><summary>過去の出欠（${past.length}件）</summary>${
+            past.length ? "<ul>" + past.join("") + "</ul>" : "<p>過去の出欠回答はありません。</p>"
+          }</details>` +
+          "<h3>今後の出欠</h3>" +
+          (upcoming.length ? "<ul>" + upcoming.join("") + "</ul>" : "<p>今後の出欠回答はありません。</p>");
       }
       function render() {
         const responsesByEvent = new Map();
