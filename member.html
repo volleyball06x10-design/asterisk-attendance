@@ -536,6 +536,14 @@
       <div id="events"></div>
     </main>
     <script>
+      const profile = document.getElementById("profile"),
+        events = document.getElementById("events"),
+        months = document.getElementById("months"),
+        marks = document.getElementById("marks"),
+        regions = document.getElementById("regions"),
+        states = document.getElementById("states"),
+        filterBody = document.getElementById("filterBody"),
+        filterArrow = document.getElementById("filterArrow");
       const API =
           "https://ymppbgyjulrkvjtlfval.supabase.co/functions/v1/attendance-api",
         K = "asterisk_member_token",
@@ -543,6 +551,7 @@
         MARKS = ["🚹️", "⭐", "🌺", "🌸", "💎", "🏐", "✡️", "🌠"];
       let data = { events: [], responses: [], visitor_counts: {} },
         mine = {},
+        needsPasswordChange = false,
         myName = "",
         myRealName = "",
         myGender = "",
@@ -553,6 +562,7 @@
         pendingYes = new Set(),
         selectedDate = "",
         openSet = new Set(),
+        openRosters = new Set(),
         filtersOpen = true;
       const esc = (s) =>
         String(s ?? "").replace(
@@ -601,41 +611,38 @@
       async function call(a, b) {
         const r = await fetch(API + "?action=" + a, {
           method: b ? "POST" : "GET",
-          headers: { "Content-Type": "application/json" },
+          headers: b ? { "Content-Type": "text/plain;charset=UTF-8" } : undefined,
           body: b ? JSON.stringify(b) : undefined,
         });
-        const j = await r.json();
-        if (!r.ok) throw Error(j.error || "通信エラー");
+        const j = await r.json().catch(() => null);
+        if (!r.ok || !j) {
+          const error = new Error(j?.error || "通信エラー");
+          error.status = r.status;
+          throw error;
+        }
         return j;
       }
-      async function loadMe() {
-        const t = localStorage.getItem(K);
-        if (!t) {
+      function renderProfile(m) {
+        if (!m) {
           document.body.classList.add('auth-required');
           profile.innerHTML = '<b>正規メンバー専用ログイン</b><div class="muted">LINE URLとパスワードを入力してください。日程と参加者情報はログイン後に表示されます。</div><input id="loginLineUrl" placeholder="ログインID（ご自身のLINE URL）" autocomplete="username"><input id="loginPassword" type="password" placeholder="パスワード" autocomplete="current-password"><button class="btn primary" onclick="loginMember()">ログイン</button><p id="loginError" style="color:#b42318;font-weight:800"></p><details style="margin-top:14px"><summary style="font-weight:900;cursor:pointer">初めて利用する方・パスワードを忘れた方</summary><div class="muted" style="margin:8px 0">必要事項を入力して新規登録できます。登録済みの方は本名・登録名を入力して同じアカウントを復旧できます。</div><input id="lastName" autocomplete="family-name" placeholder="姓"><input id="firstName" autocomplete="given-name" placeholder="名"><input id="displayName" placeholder="登録名・ニックネーム"><select id="gender"><option value="">性別を選択</option><option value="男性">男性</option><option value="女性">女性</option></select><input id="registerLineUrl" placeholder="ログインID（LINE URL）"><input id="registerPassword" type="password" placeholder="パスワード（8文字以上）"><button class="btn primary" onclick="reg()">新規登録する</button><p id="regError" style="color:#b42318;font-weight:800"></p><hr><b>パスワードを忘れた方</b><div class="muted" style="margin:8px 0">LINE URLが未登録の方は、正規メンバーの登録手続きを改めて行ってください。ただし、すでに登録済みと表示される場合は重複登録せず、代表者へご連絡ください。LINE URL登録済みでパスワードを忘れた方は、代表者が本人確認後に一時パスワードを発行します。一時パスワードでログインすると、新しいパスワードの設定画面が表示されます。</div></details>';
           return;
         }
-        try {
-          const m = await call("me", { member_token: t });
-          mine = {};
-          (m.responses || []).forEach((r) => (mine[r.event_id] = r));
-          if (m.member.must_change_password) {
-            document.body.classList.add('auth-required');
-            profile.innerHTML = '<b>新しいパスワードを設定してください</b><div class="muted">代表者から受け取った一時パスワードでログイン中です。8文字以上の新しいパスワードを設定してください。</div><input id="newMemberPassword" type="password" autocomplete="new-password" placeholder="新しいパスワード（8文字以上）"><button class="btn primary" onclick="changeTemporaryPassword()">設定する</button><p id="newPasswordError" style="color:#b42318;font-weight:800"></p><section id="resetAttendance" aria-live="polite"></section>';
-            return true;
-          }
-          myName = m.member.display_name || "";
-          myRealName = m.member.real_name || "";
-          myGender = m.member.gender || "";
-          const nameParts = myRealName.split(/\s+/).filter(Boolean),
-            lastName = nameParts.shift() || "",
-            firstName = nameParts.join(" ");
-          document.body.classList.remove('auth-required');
-          profile.innerHTML = '<div><b>' + esc(myName) + '</b><div class="muted">登録済みです。本名は公開されません。</div><details style="margin-top:10px"><summary style="font-weight:900;cursor:pointer">🔐 ログインID・パスワード設定</summary><div class="muted">ご自身のLINE URLをログインIDとして登録します。パスワードは8文字以上で設定してください。</div><input id="setLineUrl" placeholder="LINE URL" value="' + esc(m.member.line_url || '') + '" autocomplete="username"><input id="setLoginPassword" type="password" placeholder="新しいパスワード（8文字以上）" autocomplete="new-password"><button class="btn primary" onclick="saveLoginSettings()">ログイン情報を保存</button><p id="loginSettingsError" style="color:#b42318;font-weight:800"></p><div class="muted">' + (m.member.has_password ? 'ログイン設定済みです。' : 'LINE URLとパスワードを設定すると、別の端末からログインできます。') + '</div></details><button class="btn" onclick="toggleProfileEdit()">✏️ 名前を変更する</button></div><div id="profileEdit" class="hidden"><input id="editLastName" autocomplete="family-name" placeholder="姓" value="' + esc(lastName) + '"><input id="editFirstName" autocomplete="given-name" placeholder="名" value="' + esc(firstName) + '"><input id="editDisplayName" placeholder="登録名・ニックネーム" value="' + esc(myName) + '"><select id="editGender"><option value="">性別を選択</option><option value="男性" ' + (myGender === "男性" ? "selected" : "") + '>男性</option><option value="女性" ' + (myGender === "女性" ? "selected" : "") + '>女性</option></select><button class="btn primary" onclick="saveProfile()">変更を保存する</button><button class="btn" onclick="toggleProfileEdit()">閉じる</button><p id="profileError" style="color:#b42318;font-weight:800"></p></div>';
-        } catch {
-          localStorage.removeItem(K);
-          location.reload();
+        document.body.classList.remove("auth-required");
+        myName = m.member.display_name || "";
+        needsPasswordChange = Boolean(m.member.must_change_password);
+        mine = {};
+        (m.responses || []).forEach((r) => (mine[r.event_id] = r));
+        if (needsPasswordChange) {
+          profile.innerHTML = '<b>新しいパスワードを設定してください</b><div class="muted">代表者から受け取った一時パスワードでログイン中です。8文字以上の新しいパスワードを設定してください。出欠の変更は設定後に行えます。</div><input id="newMemberPassword" type="password" autocomplete="new-password" placeholder="新しいパスワード（8文字以上）"><button class="btn primary" onclick="changeTemporaryPassword()">設定する</button><p id="newPasswordError" style="color:#b42318;font-weight:800"></p><section id="resetAttendance" aria-live="polite"></section>';
+          return;
         }
+        myRealName = m.member.real_name || "";
+        myGender = m.member.gender || "";
+        const nameParts = myRealName.split(/\s+/).filter(Boolean),
+          lastName = nameParts.shift() || "",
+          firstName = nameParts.join(" ");
+        profile.innerHTML = '<div><b>' + esc(myName) + '</b><div class="muted">登録済みです。本名は公開されません。</div><details style="margin-top:10px"><summary style="font-weight:900;cursor:pointer">🔐 ログインID・パスワード設定</summary><div class="muted">ご自身のLINE URLをログインIDとして登録します。パスワードは8文字以上で設定してください。</div><input id="setLineUrl" placeholder="LINE URL" value="' + esc(m.member.line_url || '') + '" autocomplete="username"><input id="setLoginPassword" type="password" placeholder="新しいパスワード（8文字以上）" autocomplete="new-password"><button class="btn primary" onclick="saveLoginSettings()">ログイン情報を保存</button><p id="loginSettingsError" style="color:#b42318;font-weight:800"></p><div class="muted">' + (m.member.has_password ? 'ログイン設定済みです。' : 'LINE URLとパスワードを設定すると、別の端末からログインできます。') + '</div></details><button class="btn" onclick="toggleProfileEdit()">✏️ 名前を変更する</button></div><div id="profileEdit" class="hidden"><input id="editLastName" autocomplete="family-name" placeholder="姓" value="' + esc(lastName) + '"><input id="editFirstName" autocomplete="given-name" placeholder="名" value="' + esc(firstName) + '"><input id="editDisplayName" placeholder="登録名・ニックネーム" value="' + esc(myName) + '"><select id="editGender"><option value="">性別を選択</option><option value="男性" ' + (myGender === "男性" ? "selected" : "") + '>男性</option><option value="女性" ' + (myGender === "女性" ? "selected" : "") + '>女性</option></select><button class="btn primary" onclick="saveProfile()">変更を保存する</button><button class="btn" onclick="toggleProfileEdit()">閉じる</button><p id="profileError" style="color:#b42318;font-weight:800"></p></div>';
       }
 
       async function loginMember(){const line=document.getElementById('loginLineUrl').value.trim(),password=document.getElementById('loginPassword').value,msg=document.getElementById('loginError');msg.textContent='';if(!line||!password){msg.textContent='LINE URLとパスワードを入力してください';return}try{const j=await call('member-login',{line_url:line,password});localStorage.setItem(K,j.member_token);location.reload()}catch(e){msg.textContent=e.message||'ログインできませんでした'}}
@@ -734,6 +741,11 @@
       function togEvent(id) {
         openSet.has(id) ? openSet.delete(id) : openSet.add(id);
         render();
+      }
+      function rememberRoster(details) {
+        const id = details.dataset.eventId;
+        if (details.open) openRosters.add(id);
+        else openRosters.delete(id);
       }
       function myState(e) {
         return mine[e.id]?.status || "unanswered";
@@ -839,6 +851,11 @@
           (rows.length ? "<ul>" + rows.join("") + "</ul>" : '<p>今後の参加・キャンセル待ちの登録はありません。</p>');
       }
       function render() {
+        const responsesByEvent = new Map();
+        for (const response of data.responses || []) {
+          if (!responsesByEvent.has(response.event_id)) responsesByEvent.set(response.event_id, []);
+          responsesByEvent.get(response.event_id).push(response);
+        }
         const today = todayInJapan(),
           es0 = (data.events || []).filter(
             (e) => String(e.event_date) >= today,
@@ -887,26 +904,15 @@
         events.innerHTML =
           es
             .map((e) => {
-              const rs = (data.responses || []).filter(
-                  (r) => r.event_id === e.id,
-                ),
+              const rs = responsesByEvent.get(e.id) || [],
                 my = mine[e.id],
                 badge = attendanceStatus(my?.status),
                 conflict = my?.status === "yes" || my?.status === "waitlist" ? null : conflictingParticipation(e),
-                statusLabel = {
-                  yes: "参加",
-                  maybe: "未定",
-                  no: "不参加",
-                  waitlist: "キャンセル待ち",
-                },
                 participants = rs.filter((r) => r.status === "yes"),
-                answers = myName
-                  ? `<details class="answers" onclick="event.stopPropagation()"><summary>参加メンバー（${participants.length}名）</summary>${participants.length ? participants.map((r) => `<div class="answer"><div class="answerHead"><span>${esc(r.display_name)}</span>${r.gender ? `<span class="genderBadge ${r.gender === "男性" ? "male" : "female"}">${esc(r.gender)}</span>` : ""}<span class="answerStatus">参加</span></div>${Number(r.guest_count || 0) > 0 ? `<div class="answerComment">👥 友人 ${Number(r.guest_count)}人</div>` : ""}${r.comment ? `<div class="answerComment">${esc(r.comment)}</div>` : ""}</div>`).join("") : '<div class="answerEmpty">参加者はまだいません</div>'}</details>`
-                  : "",
-                mc = rs
-                  .filter((r) => r.status === "yes")
-                  .reduce((n, r) => n + 1 + Number(r.guest_count || 0), 0),
+                mc = participants.reduce((n, r) => n + 1 + Number(r.guest_count || 0), 0),
                 vc = Number(data.visitor_counts?.[e.id] || 0),
+                rosterRows = participants.map((r) => `<div class="answer"><div class="answerHead"><span>${esc(r.display_name)}</span>${r.gender ? `<span class="genderBadge ${r.gender === "男性" ? "male" : "female"}">${esc(r.gender)}</span>` : ""}<span class="answerStatus">参加</span></div>${Number(r.guest_count || 0) > 0 ? `<div class="answerComment">👥 友人 ${Number(r.guest_count)}人</div>` : ""}${r.comment ? `<div class="answerComment">${esc(r.comment)}</div>` : ""}</div>`).join(""),
+                answers = `<details class="answers" data-event-id="${esc(e.id)}"${openRosters.has(e.id) ? " open" : ""} ontoggle="rememberRoster(this)"><summary>参加者を見る（${mc + vc}名）</summary>${rosterRows}${vc ? `<div class="answer">承認済みビジター・同伴者 ${vc}名</div>` : ""}${mc + vc ? "" : '<div class="answerEmpty">参加者はまだいません</div>'}</details>`,
                 vp = Math.max(
                   0,
                   Number(data.visitor_active_counts?.[e.id] || 0) - vc,
@@ -924,7 +930,7 @@
                     ? wl.findIndex((r) => r.display_name === myName) + 1
                     : 0,
                 op = openSet.has(e.id),lockedSep=String(e.event_date||'').startsWith('2026-09');
-                            return `<section class="event"><div class="eventHead" onclick="togEvent('${e.id}')"><span>${esc(e.event_date)} ${esc(e.day_label || "")}　${esc(e.title || "")}<br><span class="muted">📍 ${esc(e.venue)}　🕒 ${String(e.start_time || "").slice(0, 5)}-${String(e.end_time || "").slice(0, 5)}</span>${badge ? "<br>" + badge : ""}</span><span class="arr">${op ? "⌃" : "⌄"}</span></div><div class="eventBody ${op ? "" : "hidden"}"><div class="meta"><b>💴 参加費 ¥${Number(e.participation_fee || 400).toLocaleString()}</b><div class="capacityInfo"><span>参加人数 ${usedCount}/${totalCap}人</span><span>残り ${remaining}人</span></div>${full ? '<span class="full">満員</span>' : ""}</div><a class="btn calendarBtn" href="${calendarUrl(e)}" target="_blank" rel="noopener">📅 カレンダーに追加</a>${lockedSep ? `<div class="lockedMonth">🔒 9月分の新規参加受付は終了しました</div>${my?.status==="yes"?'<button class="btn yes selected" disabled>✓ 参加済み</button>':""}` : my?.status === "yes" ? `<button class="btn yes selected" disabled>✓ 参加済み</button>${canCancel(e) ? `<button type="button" class="btn cancel" onclick="cancelParticipation('${e.id}')">参加をキャンセル</button><div class="muted">練習日前日までキャンセルできます。</div>` : '<div class="muted">当日のキャンセルは代表者へ連絡してください。</div>'}` : conflict ? '<button type="button" class="btn yes" disabled>同時間帯の別活動に参加済み</button><div class="muted">同じ時間帯の「' + esc(conflict.title || conflict.venue || "活動回") + '」に参加しているため、重複する活動回には参加できません。</div>' : (full || wl.length > 0 || my?.status === "waitlist") ? (my?.status === "waitlist" ? `<button type="button" class="btn wait selected" disabled>⏳ キャンセル待ち登録済み</button><div class="joined">現在 ${pos || wl.length}番目です</div>${canCancelWaitlist(e) ? `<button type="button" class="btn cancel" onclick="cancelWaitlist(&quot;${e.id}&quot;)">キャンセル待ちを解除</button>` : `<div class="muted">当日のキャンセル待ち解除は代表者へ連絡してください。</div>`}<div class="muted">参加への変更は代表者が行います。案内をお待ちください。</div>` : `<button type="button" class="btn wait" onclick="respond('${e.id}','waitlist')">⏳ キャンセル待ち</button>${wl.length > 0 ? '<div class="muted">キャンセル待ちの方を優先してご案内します。</div>' : ""}`) : `<button type="button" class="btn yes" onclick="respond('${e.id}','yes')">✓ 参加する</button>`}<label class="muted" for="g-${e.id}">一緒に参加する友人数</label><input id="g-${e.id}" type="number" min="0" step="1" inputmode="numeric" value="${Number(my?.guest_count || 0)}" ${lockedSep?"disabled":""}><div class="muted">招待人数の上限はありません。本人を含めて定員枠を確保します。申請後も人数を変更して保存できます。</div><textarea id="c-${e.id}" placeholder="備考・コメント" ${lockedSep?"disabled":""}>${esc(my?.comment || "")}</textarea>${lockedSep?"":`<button type="button" class="btn primary" onclick="saveComment(\'${e.id}\')">友人人数・コメントを保存</button>`}${answers}</div></section>`;
+                            return `<section class="event"><div class="eventHead" onclick="togEvent('${e.id}')"><span>${esc(e.event_date)} ${esc(e.day_label || "")}　${esc(e.title || "")}<br><span class="muted">📍 ${esc(e.venue)}　🕒 ${String(e.start_time || "").slice(0, 5)}-${String(e.end_time || "").slice(0, 5)}</span>${badge ? "<br>" + badge : ""}</span><span class="arr">${op ? "⌃" : "⌄"}</span></div><div class="eventBody ${op ? "" : "hidden"}"><div class="meta"><b>💴 参加費 ¥${Number(e.participation_fee || 400).toLocaleString()}</b><div class="capacityInfo"><span>参加人数 ${usedCount}/${totalCap}人</span><span>残り ${remaining}人</span></div>${full ? '<span class="full">満員</span>' : ""}</div><a class="btn calendarBtn" href="${calendarUrl(e)}" target="_blank" rel="noopener">📅 カレンダーに追加</a>${needsPasswordChange ? "" : `${lockedSep ? `<div class="lockedMonth">🔒 9月分の新規参加受付は終了しました</div>${my?.status==="yes"?'<button class="btn yes selected" disabled>✓ 参加済み</button>':""}` : my?.status === "yes" ? `<button class="btn yes selected" disabled>✓ 参加済み</button>${canCancel(e) ? `<button type="button" class="btn cancel" onclick="cancelParticipation('${e.id}')">参加をキャンセル</button><div class="muted">練習日前日までキャンセルできます。</div>` : '<div class="muted">当日のキャンセルは代表者へ連絡してください。</div>'}` : conflict ? '<button type="button" class="btn yes" disabled>同時間帯の別活動に参加済み</button><div class="muted">同じ時間帯の「' + esc(conflict.title || conflict.venue || "活動回") + '」に参加しているため、重複する活動回には参加できません。</div>' : (full || wl.length > 0 || my?.status === "waitlist") ? (my?.status === "waitlist" ? `<button type="button" class="btn wait selected" disabled>⏳ キャンセル待ち登録済み</button><div class="joined">現在 ${pos || wl.length}番目です</div>${canCancelWaitlist(e) ? `<button type="button" class="btn cancel" onclick="cancelWaitlist(&quot;${e.id}&quot;)">キャンセル待ちを解除</button>` : `<div class="muted">当日のキャンセル待ち解除は代表者へ連絡してください。</div>`}<div class="muted">参加への変更は代表者が行います。案内をお待ちください。</div>` : `<button type="button" class="btn wait" onclick="respond('${e.id}','waitlist')">⏳ キャンセル待ち</button>${wl.length > 0 ? '<div class="muted">キャンセル待ちの方を優先してご案内します。</div>' : ""}`) : `<button type="button" class="btn yes" onclick="respond('${e.id}','yes')">✓ 参加する</button>`}<label class="muted" for="g-${e.id}">一緒に参加する友人数</label><input id="g-${e.id}" type="number" min="0" step="1" inputmode="numeric" value="${Number(my?.guest_count || 0)}" ${lockedSep?"disabled":""}><div class="muted">招待人数の上限はありません。本人を含めて定員枠を確保します。申請後も人数を変更して保存できます。</div><textarea id="c-${e.id}" placeholder="備考・コメント" ${lockedSep?"disabled":""}>${esc(my?.comment || "")}</textarea>${lockedSep?"":`<button type="button" class="btn primary" onclick="saveComment(\'${e.id}\')">友人人数・コメントを保存</button>`}`}</div>${answers}</section>`;
             })
             .join("") ||
           '<div class="box">条件に一致する日程はありません。</div>';
@@ -1004,28 +1010,45 @@
         await respond(id, cur.status);
       }
       async function boot() {
-        const needsPasswordChange = await loadMe();
         const token = localStorage.getItem(K);
-        if (!token) return;
-        data = await call("bootstrap", { member_token: token });
+        if (!token) {
+          renderProfile(null);
+          return;
+        }
+        const credentials = { member_token: token };
+        const [account, schedule] = await Promise.allSettled([
+          call("me", credentials),
+          call("bootstrap", credentials),
+        ]);
+        if (account.status === "rejected") {
+          if (account.reason.status !== 401) throw account.reason;
+          localStorage.removeItem(K);
+          renderProfile(null);
+          document.getElementById("loginError").textContent = "ログインの有効期限が切れました。ログインし直してください。";
+          return;
+        }
+        renderProfile(account.value);
+        if (schedule.status === "rejected") throw schedule.reason;
+        data = schedule.value;
         // Normalize legacy tournament markers for Nov 2026 through Jan 2027 in the UI.
         if (Array.isArray(data.events)) data.events.forEach(e => {
           if (/^2026-(11|12)-|^2027-01-/.test(String(e.event_date || "")) && typeof e.title === "string") {
             e.title = e.title.replace(/🔯/g, "✡️");
           }
         });
-        if (needsPasswordChange) {
-          renderResetAttendance();
-          return;
-        }
+        if (needsPasswordChange) renderResetAttendance();
         const x = document.getElementById("dateSearch");
         if (x) x.min = todayInJapan();
         render();
       }
-      boot().catch((e) => {
-        const output = document.getElementById("resetAttendance") || events;
-        output.innerHTML = '<div class="box">' + esc(e.message) + "</div>";
-      });
+      function showLoadError() {
+        const output = document.body.classList.contains("auth-required") ? profile : events;
+        output.innerHTML = '<div class="box" role="alert">日程と出欠を読み込めませんでした。<br><button class="btn primary" type="button" onclick="retryLoad()">再読み込み</button></div>';
+      }
+      function retryLoad() {
+        boot().catch(showLoadError);
+      }
+      retryLoad();
     </script>
   </body>
 </html>
