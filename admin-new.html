@@ -676,7 +676,7 @@
                 participating +
                 '人</b><span class="muted">正規・友人・承認済ビジター</span></div><div class="count">残り枠<b>' +
                 Math.max(0, Number(e.capacity || 20) - participating) +
-                '人</b><span class="muted">承認待ち '+visitorPending+'人は申請順に追加・定員には未計上</span></div></div><details class="roster" data-view-key="roster-' + e.id + '" open><summary>参加確定・キャンセル待ち順（正規 ' + activeRegulars.length + '件・ビジター ' + activeVisitors.length + '件）</summary><div class="roster-body"><div class="muted">待機中の方は「上へ」「下へ」で順番を変更できます。変更した順番は参加確定や自動繰り上げに反映されます。</div>' + rosterRows + '</div></details>' +
+                '人</b><span class="muted">承認待ち '+visitorPending+'人は申請順に追加・定員には未計上</span></div></div><details class="roster" data-view-key="roster-' + e.id + '" open><summary>参加確定・キャンセル待ち順（正規 ' + activeRegulars.length + '件・ビジター ' + activeVisitors.length + '件）</summary><div class="roster-body"><div class="muted">待機中の方は「上へ」「下へ」で順番を変更できます。変更した順番は、次に参加へ追加する方の判定に反映されます。</div>' + rosterRows + '</div></details>' +
                 (vs.length ? '<details class="event-applications" data-view-key="applications-' + e.id + '"><summary>ビジター申請を管理（承認待ち ' + visitorPending + '人・参加確定 ' + visitorApproved + '人）</summary><div class="application-slot"></div></details>' : '') +
                 '<details class="event-edit" data-view-key="event-edit-' + e.id + '"><summary>日程・定員・参加費を編集</summary><div class="event-form"><label>開催日<input id="d-' +
                 e.id +
