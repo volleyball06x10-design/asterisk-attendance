@@ -709,7 +709,7 @@
                 '"></label><label>参加費<input id="fee-' +
                 e.id +
                 '" type="number" value="' +
-                Number(e.participation_fee || 400) +
+                Number(e.participation_fee ?? 400) +
                 '"></label></div><label class="wide">メモ<textarea id="n-' +
                 e.id +
                 '">' +

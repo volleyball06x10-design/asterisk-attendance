@@ -588,7 +588,7 @@
                 "（" +
                 esc(regionOf(e.venue)) +
                 "）</span><span><b>💴 参加費 ¥" +
-                Number(e.participation_fee || 400).toLocaleString() +
+                Number(e.participation_fee ?? 400).toLocaleString() +
                 '</b></span><span><span class="status ' +
                 (full ? "full" : "open") +
                 '">' +
