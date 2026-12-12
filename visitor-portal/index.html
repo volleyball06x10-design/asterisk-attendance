@@ -3,6 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="manifest" href="/attendance.webmanifest">
+    <link rel="apple-touch-icon" href="/push-icon.png">
+    <script defer src="/attendance-push.js"></script>
     <title>ASTERISK ビジター参加申請</title>
     <style>
       body {
@@ -286,6 +289,11 @@
           <p>参加費は原則当日支払い。ビジターのPayPay支払いは原則禁止です。</p>
         </section>
       </div>
+      <section id="attendance-push" class="card" data-audience="visitor">
+        <b>出席確定通知</b>
+        <p role="status" class="muted"></p>
+        <button type="button" class="btn secondary" disabled>通知設定を読み込み中…</button>
+      </section>
       <section class="card">
         <h2>📋 自分の申請を確認</h2>
         <p class="muted">この端末に履歴がない場合は、申請時の登録名とLINE URLまたはLINE名で確認できます。</p>
@@ -843,6 +851,7 @@
               body: JSON.stringify({
                 ...p,
                 event_id: id,
+                push_device: window.attendancePush?.deviceForApplication() || undefined,
                 waitlist,
                 comment: document.getElementById("comment-" + id).value.trim(),
               }),
@@ -853,7 +862,8 @@
           const ts = getTokens();
           ts.unshift({ token: j.visitor_token, event_id: id });
           saveTokens(ts.slice(0, 50));
-          alert(j.visitor?.waitlist ? "キャンセル待ち申請を受け付けました。" : "申請しました。承認結果はこのページで確認できます。");
+          void window.attendancePush?.sync();
+          alert(j.visitor?.waitlist ? "キャンセル待ち申請を受け付けました。" : j.visitor?.status === "approved" ? "出席が確定しました。" : "申請しました。承認結果はこのページで確認できます。");
           await loadApps();
           await boot();
         } catch (e) {

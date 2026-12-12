@@ -3,6 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="manifest" href="/attendance.webmanifest">
+    <link rel="apple-touch-icon" href="/push-icon.png">
+    <script defer src="/visitor-portal/attendance-push.js"></script>
     <title>ASTERISK メンバー出欠</title>
     <style>
       body {
@@ -503,6 +506,11 @@
         </div>
       </details>
       <section id="profile" class="card"></section>
+      <section id="attendance-push" class="card" data-audience="member">
+        <b>出席確定通知</b>
+        <p role="status" class="muted"></p>
+        <button type="button" class="btn secondary" disabled>通知設定を読み込み中…</button>
+      </section>
       <section class="filters">
         <div class="filterHead" onclick="toggleFilters()">
           <span>🔎 絞り込み</span><span id="filterArrow">⌃</span>
