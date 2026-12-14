@@ -212,11 +212,25 @@
           min-height: 0;
         }
       }
+
+      .line-field { min-width:0; }
+      .line-field input, .line-field label, .line-field button, .visitor-message { font-size:16px; color:#172033; }
+      .line-field button.primary { color:white; }
+      .line-field input { scroll-margin:40vh; }
+      .line-help, .line-feedback, .line-success { margin:6px 0; line-height:1.6; font-size:14px; color:#435673; }
+      .line-feedback:empty { display:none; }
+      .line-feedback, .line-field input[aria-invalid="true"] { color:#a52e3c; border-color:#bc4147; }
+      .line-success { color:#086039; font-weight:bold; }
+      .line-field summary { color:#214bc6; font-size:15px; }
+      .visitor-message, .message-summary { padding:12px; border:1px solid #f0ce81; border-radius:12px; margin:12px 0; background:#fffaeb; color:#533a00; overflow-wrap:anywhere; }
+      .visitor-message p { white-space:pre-wrap; margin:6px 0; }
+      .message-summary a { display:block; padding:7px 0; font-size:15px; color:#214bc6; }
     </style>
   </head>
   <body>
     <main>
       <h1>ASTERISK ビジター参加申請</h1>
+      <div id="messageSummary" class="message-summary" hidden aria-live="polite"></div>
       <p class="muted">
         参加したい日程を選んで申請してください。申請結果はこのページで確認できます。
       </p>
@@ -354,6 +368,75 @@
               "'": "&#39;",
             })[m],
         );
+      function visitorLineUrl(value) {
+        // Keep the invitation code case-sensitive. Only personal QR links are accepted.
+        const raw = String(value ?? "").trim();
+        const match = raw.match(/^(?:https?:\/\/)?line\.me\/ti\/p\/([A-Za-z0-9_-]{10,64})\/?(?:[?#][^\s\\]*)?$/i);
+        return match ? "https://line.me/ti/p/" + match[1] : "";
+      }
+      const lineHelp = "LINEの「トーク」→「＋」→「マイQRコード」→「リンクをコピー」で取得した、ご自身の友だち追加URLを貼り付けてください。";
+      function lineInput(id, value, label) {
+        return '<label for="'+esc(id)+'">'+label+'</label>' +
+          '<input id="'+esc(id)+'" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" required value="'+esc(value)+'" placeholder="https://line.me/ti/p/…" aria-describedby="hint-'+esc(id)+' error-'+esc(id)+'" oninput="checkLine(this, false)" onblur="checkLine(this, true)">' +
+          '<p class="line-help" id="hint-'+esc(id)+'">'+esc(lineHelp)+'<br>当日の連絡に使います。LINE IDやグループの招待リンクは使えません。</p>' +
+          '<p class="line-feedback" role="alert" id="error-'+esc(id)+'"></p>';
+      }
+      function checkLine(field, show) {
+        const line = visitorLineUrl(field.value);
+        const invalid = !line && show && !!field.value.trim();
+        field.setAttribute("aria-invalid", String(invalid));
+        document.getElementById("error-"+field.id).textContent = invalid ? "友だち追加URLの形式が違います。リンクをコピーし直してください。" : "";
+        return line;
+      }
+      function visitorContactSection(a) {
+        const v = a.visitor || {};
+        if (!activeApplication(a) || !a.event?.event_date || a.event.event_date < todayJP()) return "";
+        if (!a.token) return '<p class="line-help">運営からの個別連絡の確認とLINE URLの変更は、申請したブラウザで行えます。</p>';
+        const id = esc(v.id);
+        const notice = v.organizer_message
+          ? '<div id="msg-'+id+'" class="visitor-message"><b>運営からの連絡</b><p>'+esc(v.organizer_message)+'</p></div>' : "";
+        const updated = v.visitor_line_changed_at && (!v.organizer_message_at || Date.parse(v.visitor_line_changed_at) >= Date.parse(v.organizer_message_at));
+        return notice +
+          (updated ? '<p class="line-success">この申請のLINE URLを更新しました。</p>' : "") +
+          '<details class="line-field"><summary class="btn secondary">LINE URLを変更</summary>' +
+          lineInput("edit-line-"+v.id, "", "新しい友だち追加URL") +
+          '<p class="line-help">この申請のみ変更します。他の日程の登録はそのままです。</p>' +
+          '<button class="btn primary" type="button" data-visitor="'+id+'" onclick="updateVisitorLine(this)">LINE URLを保存</button></details>';
+      }
+      function renderMessageSummary(list) {
+        const notices = list.filter(a => a.token && a.visitor?.organizer_message && activeApplication(a) && a.event?.event_date >= todayJP());
+        const summary = document.getElementById("messageSummary");
+        summary.hidden = !notices.length;
+        summary.innerHTML = notices.length ? '<strong>運営からの連絡があります</strong>' +
+          notices.map(a => '<a href="#msg-'+esc(a.visitor.id)+'">'+esc(a.visitor.display_name)+' さん・'+eventLine(a.event)+'</a>').join("") : "";
+      }
+      async function updateVisitorLine(button) {
+        const id = button.dataset.visitor;
+        const a = apps.find(item => item.visitor?.id === id && item.token);
+        if (!a) return alert("申請した端末から操作してください。");
+        const field = document.getElementById("edit-line-"+id);
+        const line = checkLine(field, true);
+        if (!line) { field.focus(); return alert(lineHelp); }
+        if (!confirm(a.visitor.display_name+" さんのこの申請のLINE URLを更新しますか？")) return;
+        button.disabled = true;
+        try {
+          const previous = a.visitor.line_url ?? "";
+          const result = await api("visitor-update-line", {
+            visitor_token:a.token, visitor_id:id, line_url:line, previous_line_url:previous
+          });
+          const p = profile();
+          if (p.display_name === a.visitor.display_name && p.contact &&
+              (p.contact === previous || p.contact === a.visitor.contact)) {
+            try { saveProfile({ ...p, contact:line }); } catch {}
+            document.querySelectorAll('#events input[id^="line-"]').forEach(el => {
+              if (el.value === p.contact) { el.value = line; checkLine(el, false); }
+            });
+          }
+          Object.assign(a.visitor, { line_url:line, contact:line, visitor_line_changed_at:result.visitor_line_changed_at });
+          renderApps();
+          alert("この申請のLINE URLを更新しました。他の日程の申請内容は変わりません。");
+        } catch (e) { alert(e.message); } finally { button.disabled = false; }
+      }
       function todayJP() {
         const p = new Intl.DateTimeFormat("en", {
             timeZone: "Asia/Tokyo",
@@ -515,13 +598,17 @@
         );
       }
       async function loadApps() {
-        apps = [];
-        for (const item of getTokens()) {
-          try {
-            const j = await api("visitor-me", { visitor_token: item.token });
-            apps.push({ ...j, token: item.token });
-          } catch {}
+        const tokens = getTokens(), loaded = [];
+        for (let i=0; i<tokens.length; i+=4) {
+          const rows = await Promise.all(tokens.slice(i,i+4).map(async item => {
+            try {
+              const j = await api("visitor-me", { visitor_token:item.token });
+              return { ...j, token:item.token };
+            } catch { return null; }
+          }));
+          loaded.push(...rows.filter(Boolean));
         }
+        apps = loaded;
         renderApps();
         render();
       }
@@ -530,6 +617,7 @@
         const list = [...apps, ...lookupApps].filter(
           (a, i, all) => all.findIndex((x) => x.visitor?.id === a.visitor?.id) === i,
         );
+        renderMessageSummary(list);
         applications.innerHTML = list.length
           ? list
               .map((a) => {
@@ -553,7 +641,7 @@
                   Number(v.guest_count || 0) +
                   "人</div><div><b>コメント：</b>" +
                   esc(v.comment || "なし") +
-                  "</div>" +
+                  "</div>" + visitorContactSection(a) +
                   (["pending", "approved"].includes(v.status) && a.event?.event_date >= todayJP() && (a.token || a.lookupAuth) ? '<details><summary class="btn secondary">友人人数を変更</summary><label for="edit-guests-' + esc(v.id) + '">変更後の友人人数（本人を除く合計）</label><input id="edit-guests-' + esc(v.id) + '" type="number" min="0" step="1" inputmode="numeric" value="' + Number(v.guest_count || 0) + '"><p class="muted">招待人数に上限はありません。定員の範囲で追加できます。</p><button type="button" class="btn primary" onclick="updateGuests(&#39;' + esc(v.id) + '&#39;, this)">友人人数を保存</button></details>' : "") +
                   cancelButton +
                   (["pending", "approved"].includes(v.status) && a.event?.event_date <= todayJP() ? '<p class="muted">本人によるキャンセルは前日までです。当日は代表者へ連絡してください。</p>' : "") +
@@ -757,11 +845,9 @@
                 esc(p.volleyball_history || "") +
                 '"></div><div><label>希望ポジション</label><select id="position-' +
                 e.id +
-                '"><option value="">選択してください</option><option value="サイド">サイド</option><option value="ミドル">ミドル</option><option value="セッター">セッター</option><option value="リベロ">リベロ</option><option value="どこでも">どこでも</option></select></div><div class="wide"><label>LINE URL</label><input id="line-' +
-                e.id +
-                '" required value="' +
-                esc(p.contact || "") +
-                '"></div><div class="wide"><label>備考・コメント（任意）</label><textarea id="comment-' +
+                '"><option value="">選択してください</option><option value="サイド">サイド</option><option value="ミドル">ミドル</option><option value="セッター">セッター</option><option value="リベロ">リベロ</option><option value="どこでも">どこでも</option></select></div><div class="wide line-field">' +
+                lineInput("line-" + e.id, p.contact || "", "LINEの友だち追加URL") +
+                '</div><div class="wide"><label>備考・コメント（任意）</label><textarea id="comment-' +
                 e.id +
                 '"></textarea></div></div><button class="btn secondary" onclick="copyProfile(\'' +
                 e.id +
@@ -790,6 +876,7 @@
         document.getElementById("position-" + id).value =
           p.desired_position || "";
         document.getElementById("line-" + id).value = p.contact || "";
+        checkLine(document.getElementById("line-" + id), true);
       }
       async function apply(id, waitlist = false) {
         const p = {
@@ -814,6 +901,10 @@
           return alert(
             "名前・性別・年齢・バレー歴・希望ポジション・LINE URLを入力してください",
           );
+        const field = document.getElementById("line-" + id);
+        p.contact = checkLine(field, true);
+        if (!p.contact) { field.focus(); return alert(lineHelp); }
+        field.value = p.contact;
         try {
           const event = data.events.find((item) => item.id === id);
           let previousApplications = [];
@@ -850,6 +941,7 @@
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 ...p,
+                line_url: p.contact,
                 event_id: id,
                 push_device: window.attendancePush?.deviceForApplication() || undefined,
                 waitlist,

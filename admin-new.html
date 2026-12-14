@@ -324,6 +324,25 @@
         .counts .count:last-child:nth-child(3) { grid-column: auto; }
         h1 { font-size: 24px; }
       }
+
+      .visitor-contact { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:6px 0; }
+      .visitor-contact .btn { box-sizing:border-box; margin:0; min-height:42px; padding:10px; font:700 14px/1.55 system-ui,sans-serif; }
+      .visitor-contact .line { background:#08773e; color:white; }
+      .copy-line { color:#34435a; background:#edf1f7; }
+      .contact-visitor { color:#214bc6; background:#edf2ff; }
+      .line-warn, .line-update { display:block; font-size:14px; font-weight:700; color:#a83820; }
+      .line-update { color:#076335; }
+      .visitor-url { overflow-wrap:anywhere; }
+      .roster-actions:has(.visitor-contact) { max-width:354px; }
+      #contactDialog { width:min(90vw,465px); padding:20px; border:0; border-radius:16px; box-sizing:border-box; color:#172033; overflow-wrap:anywhere; }
+      #contactDialog::backdrop { background:rgba(15,23,42,.48); }
+      #contactDialog h2 { margin:0 0 5px; font-size:20px; }
+      #contactDialog p { font-size:14px; margin:6px 0 12px; }
+      #contactDialog .btn[hidden] { display:none; }
+      #noteEvent { font-weight:bold; color:#284994; }
+      #contactNote { resize:vertical; }
+      #noteLast { color:#506079; }
+      @media(max-width:600px) { .roster-actions:has(.visitor-contact) { max-width:none; } }
     </style>
   </head>
   <body>
@@ -385,6 +404,19 @@
         </section>
       </div>
     </main>
+    <dialog id="contactDialog" aria-labelledby="noteRecipient">
+      <h2 id="noteRecipient"></h2>
+      <p id="noteEvent"></p>
+      <p>申請した端末でビジターサイトを開くと、本人の「自分の申請を確認」に表示されます。LINEやプッシュ通知は送信されません。</p>
+      <p id="noteLast"></p>
+      <button type="button" class="btn contact-visitor" id="noteExample" onclick="insertLineRequest()">LINE再登録の文例を入れる</button>
+      <label for="contactNote">連絡内容（500文字まで）</label>
+      <textarea id="contactNote" rows="5" maxlength="500" placeholder="この申請者に伝えたい内容を入力"></textarea>
+      <div id="noticeError" role="alert" class="line-warn"></div>
+      <button type="button" class="btn primary" id="noteSave" onclick="saveVisitorMessage()">本人の画面に掲載</button>
+      <button type="button" class="btn danger" id="noteRemove" onclick="saveVisitorMessage(true)">取り下げる</button>
+      <button type="button" class="btn" onclick="contactDialog.close()">閉じる</button>
+    </dialog>
     <script>
       const API =
           "https://ymppbgyjulrkvjtlfval.supabase.co/functions/v1/attendance-api",
@@ -405,6 +437,103 @@
               "'": "&#39;",
             })[m],
         );
+      function visitorLineUrl(value) {
+        // Keep the invitation code case-sensitive. Only personal QR links are accepted.
+        const raw = String(value ?? "").trim();
+        const match = raw.match(/^(?:https?:\/\/)?line\.me\/ti\/p\/([A-Za-z0-9_-]{10,64})\/?(?:[?#][^\s\\]*)?$/i);
+        return match ? "https://line.me/ti/p/" + match[1] : "";
+      }
+      function visitorLink(v) {
+        const line = visitorLineUrl(v.line_url);
+        const contact = visitorLineUrl(v.contact);
+        if (line && contact && line !== contact) return "";
+        return line || contact;
+      }
+      function timeJP(date) {
+        return new Date(date).toLocaleString("ja-JP", {
+          timeZone:"Asia/Tokyo", month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"
+        });
+      }
+      function visitorActions(v) {
+        const url = visitorLink(v), id = esc(v.id);
+        const active = ["approved","pending"].includes(v.status);
+        let actions = url
+          ? '<a class="btn line" rel="noopener noreferrer" target="_blank" href="'+esc(url)+'">LINEを開く</a>' +
+            '<button type="button" class="btn copy-line" data-id="'+id+'" onclick="copyVisitorLine(this)">URLをコピー</button>'
+          : '<span class="line-warn">LINE URL要確認</span>';
+        if (active || v.organizer_message) {
+          actions += '<button type="button" class="btn contact-visitor" data-id="'+id+'" onclick="showVisitorMessage(this)">' +
+            (v.organizer_message ? "連絡を確認・編集" : "サイトで連絡") + '</button>';
+        }
+        if (v.visitor_line_changed_at) {
+          actions += '<span class="line-update">本人がLINEを更新 ' + esc(timeJP(v.visitor_line_changed_at)) + '</span>';
+        }
+        return '<div class="visitor-contact">'+actions+'</div>';
+      }
+      async function copyVisitorLine(button) {
+        const v = D.visitors.find(x => x.id === button.dataset.id);
+        const url = v && visitorLink(v);
+        if (!url) return;
+        try {
+          await navigator.clipboard.writeText(url);
+          button.textContent = "コピー済み";
+          setTimeout(() => { button.textContent = "URLをコピー"; }, 1800);
+        } catch {
+          prompt("URLを長押ししてコピーしてください。", url);
+        }
+      }
+      const contactDialog = document.getElementById("contactDialog");
+      const noteField = document.getElementById("contactNote");
+      const noticeError = document.getElementById("noticeError");
+      function showVisitorMessage(button) {
+        const v = D.visitors.find(x => x.id === button.dataset.id);
+        if (!v) return;
+        const e = eventById(v.event_id);
+        contactDialog.dataset.id = v.id;
+        document.getElementById("noteRecipient").textContent = v.display_name + " さんへの連絡";
+        document.getElementById("noteEvent").textContent = [e.event_date, String(e.start_time).slice(0,5), e.venue].join("　");
+        noteField.value = v.organizer_message || "";
+        noticeError.textContent = "";
+        document.getElementById("noteLast").textContent = v.organizer_message_at ? timeJP(v.organizer_message_at) + " 掲載済み・保存すると上書きされます。" : "";
+        document.getElementById("noteRemove").hidden = !v.organizer_message;
+        const active = ["approved","pending"].includes(v.status);
+        noteField.readOnly = !active;
+        document.getElementById("noteSave").hidden = !active;
+        document.getElementById("noteExample").hidden = !active;
+        contactDialog.showModal();
+      }
+      function insertLineRequest() {
+        if (noteField.value.trim() && !confirm("入力中の内容を文例に置き換えますか？")) return;
+        noteField.value = "登録されたLINEのリンクが開けませんでした。この申請の「LINE URLを変更」から、マイQRコードの最新のリンクを貼り付けてください。";
+        noteField.focus();
+      }
+      async function saveVisitorMessage(remove = false) {
+        const v = D.visitors.find(x => x.id === contactDialog.dataset.id);
+        if (!v) return;
+        const message = remove ? "" : noteField.value.trim();
+        if (!remove && !message) { noticeError.textContent = "連絡内容を入力してください。"; return; }
+        if (!confirm(v.display_name + " さんへの連絡を" + (remove ? "取り下げますか？" : "この申請に表示しますか？"))) return;
+        const buttons = contactDialog.querySelectorAll("button");
+        buttons.forEach(b => b.disabled = true);
+        noticeError.textContent = "";
+        try {
+          const result = await call("admin-visitor-message", {
+            pin:P, id:v.id, event_id:v.event_id, display_name:v.display_name,
+            previous_at:v.organizer_message_at || null, message, remove
+          });
+          v.organizer_message = message;
+          v.organizer_message_at = result.organizer_message_at;
+          document.querySelectorAll(".contact-visitor").forEach(b => {
+            if (b.dataset.id === v.id) b.textContent = message ? "連絡を確認・編集" : "サイトで連絡";
+          });
+          contactDialog.close();
+          alert(remove ? "連絡を取り下げました。" : "本人の申請画面に掲載しました。LINEやプッシュ通知は送信されません。");
+        } catch (error) {
+          noticeError.textContent = error.message;
+        } finally {
+          buttons.forEach(b => b.disabled = false);
+        }
+      }
       function memberLine(member) {
         const line = String(member?.line_url || "").trim();
         if (!line) return '<span class="muted" style="color:#b42318;font-weight:800">LINE：未登録（この状態ではパスワードをリセットしてもログインできません。本人確認後にLINE URLの登録が必要です）</span>';
@@ -549,7 +678,7 @@
           const time=Number.isFinite(date)?new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(date)):"申請日時未記録";
           const rank=confirmed?"":'<span class="roster-status waiting">待機 '+(++waiting)+'番</span> ';
           const action=confirmed?"":'<button type="button" class="btn" '+(queueIndex<=0?'disabled':'')+' onclick="moveWaitlist(\''+eventId+'\',\''+r.kind+'\',\''+r.id+'\',-1)" aria-label="待機順を上げる">↑ 上へ</button><button type="button" class="btn" '+(queueIndex>=waitingRows.length-1?'disabled':'')+' onclick="moveWaitlist(\''+eventId+'\',\''+r.kind+'\',\''+r.id+'\',1)" aria-label="待機順を下げる">↓ 下へ</button>'+(canPromote?'<button type="button" class="btn primary" onclick="confirmApplicant(\''+r.kind+'\',\''+r.id+'\')">先頭の方を参加に追加</button>':'');
-          return '<div class="roster-row"><span class="roster-type '+r.kind+'">'+(member?"正規":"ビジター")+'</span><div class="roster-main"><b>'+esc(name)+(realName?'（'+esc(realName)+'）':"")+(Number(r.guest_count||0)?' ＋同伴'+Number(r.guest_count||0)+'人':"")+'</b><div class="muted">申請順 '+(index+1)+'・'+esc(time)+'</div></div><div class="roster-actions">'+(member?memberLine(responseMember(r)):"")+rank+'<span class="roster-status '+(confirmed?"confirmed":"waiting")+'">'+status+'</span>'+action+'</div></div>';
+          return '<div class="roster-row"><span class="roster-type '+r.kind+'">'+(member?"正規":"ビジター")+'</span><div class="roster-main"><b>'+esc(name)+(realName?'（'+esc(realName)+'）':"")+(Number(r.guest_count||0)?' ＋同伴'+Number(r.guest_count||0)+'人':"")+'</b><div class="muted">申請順 '+(index+1)+'・'+esc(time)+'</div></div><div class="roster-actions">'+(member?memberLine(responseMember(r)):visitorActions(r))+rank+'<span class="roster-status '+(confirmed?"confirmed":"waiting")+'">'+status+'</span>'+action+'</div></div>';
         }).join("") || '<div class="muted" style="padding:10px 2px">参加申請はありません。</div>';
       }
       async function moveWaitlist(eventId,kind,id,direction) {
@@ -839,12 +968,8 @@
                 '件・参加確定 ' + approved + '人・承認待ち ' + pending + '人）</div>' +
                 vs
                   .map((v) => {
-                    const line = String(v.line_url || "").trim(),
-                      lineBtn = /^https:\/\/line\.me\//i.test(line)
-                        ? '<a class="btn line" href="' +
-                          esc(line) +
-                          '">📱 LINEを開く</a>'
-                        : '<span class="muted">LINE URL未登録</span>';
+                    const line = visitorLink(v) || String(v.line_url || v.contact || "").trim();
+                    const lineBtn = visitorActions(v);
                     return (
                       '<div class="applicant"><div class="applicantName">👤 ' +
                       esc(v.display_name) +
@@ -866,8 +991,8 @@
                       esc(v.age || "") +
                       "・バレー歴 " +
                       esc(v.volleyball_history || "") +
-                      "<br>LINE " +
-                      esc(line) +
+                      '<br>LINE <span class="visitor-url">' +
+                      esc(line || "未登録") + "</span>" + (visitorLineUrl(v.contact) && visitorLineUrl(v.line_url) && !visitorLink(v) ? "<br>連絡先と不一致・本人にご確認ください。" : "") +
                       '</div><div class="commentbox"><b>💬 申請コメント</b><br>' +
                       (v.comment
                         ? esc(v.comment)
@@ -910,11 +1035,10 @@
                       esc(v.display_name || "") +
                       '" placeholder="登録名"><select id="vg-' +
                       v.id +
-                      '"><option value="男性" ' +
-                      (v.gender === "男性" ? "selected" : "") +
-                      '>男性</option><option value="女性" ' +
-                      (v.gender === "女性" ? "selected" : "") +
-                      '>女性</option></select><input id="va-' +
+                      '">' +
+                      (["男性","女性"].includes(v.gender) ? ["男性","女性"] : ["男子","女子"]).map(g =>
+                        '<option value="'+g+'" '+(g===v.gender?"selected":"")+'>'+g+'</option>'
+                      ).join("") + '</select><input id="va-' +
                       v.id +
                       '" type="number" value="' +
                       esc(v.age || "") +
@@ -930,7 +1054,7 @@
                       v.id +
                       '" value="' +
                       esc(line) +
-                      '" placeholder="LINE URL"><input id="vgu-' +
+                      '" aria-label="LINE URL" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" placeholder="LINE URL"><input id="vgu-' +
                       v.id +
                       '" type="number" min="0" value="' +
                       Number(v.guest_count || 0) +
@@ -1174,6 +1298,13 @@
         }
       }
       async function saveVisitor(id) {
+        const v = D.visitors.find(x => x.id === id);
+        if (!v) return;
+        const value = document.getElementById("vc-" + id).value.trim();
+        const changed = value !== (visitorLink(v) || String(v.line_url || v.contact || "").trim());
+        const line = visitorLineUrl(value);
+        if (changed && !line) return alert("LINEの「トーク」→「＋」→「マイQRコード」→「リンクをコピー」で取得した、ご自身の友だち追加URLを貼り付けてください。");
+        if (changed && !confirm(v.display_name + " さんのLINE URLを変更しますか？")) return;
         try {
           await call("admin-edit-visitor", {
             pin: P,
@@ -1183,7 +1314,8 @@
             age: document.getElementById("va-" + id).value,
             volleyball_history: document.getElementById("vh-" + id).value,
             desired_position: document.getElementById("vp-" + id).value,
-            contact: document.getElementById("vc-" + id).value,
+            previous_line_url: v.line_url ?? "",
+            ...(changed ? { contact: line, line_url: line } : {}),
             guest_count: +document.getElementById("vgu-" + id).value,
             comment: document.getElementById("vco-" + id).value,
           });
