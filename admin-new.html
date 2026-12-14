@@ -343,6 +343,24 @@
       #contactNote { resize:vertical; }
       #noteLast { color:#506079; }
       @media(max-width:600px) { .roster-actions:has(.visitor-contact) { max-width:none; } }
+
+      .guest-edit { display:inline-flex; gap:10px; align-items:center; color:#214bc6; font-size:14px; background:#edf2ff; margin:6px 0; padding:8px 12px; min-height:42px; }
+      .guest-edit span { font-weight:600; }
+      .person .guest-edit { display:flex; }
+      #guestDialog { width:min(92vw,420px); padding:20px; border:0; border-radius:18px; box-sizing:border-box; color:#172033; overflow-wrap:anywhere; }
+      #guestDialog::backdrop { background:rgba(15,23,42,.48); }
+      #guestDialog h2 { margin:0; font-size:20px; }
+      #guestDialog p { margin:6px 0 14px; font-size:14px; }
+      #guestDialog label { font-weight:700; }
+      #guestEvent { color:#365183; }
+      .guest-stepper { display:grid; grid-template-columns:52px minmax(0,1fr) 52px; gap:10px; align-items:center; margin:10px 0; }
+      .guest-stepper button, #guestCount { box-sizing:border-box; height:52px; margin:0; border-radius:12px; font:700 24px/1 system-ui,sans-serif; text-align:center; }
+      .guest-stepper button { border:none; background:#edf2ff; color:#214bc6; cursor:pointer; }
+      #guestDialog button:disabled { cursor:default; opacity:.46; }
+      #guestDialog #guestTotal { background:#f3f6ff; color:#213f90; font-weight:750; padding:12px; border-radius:10px; font-size:16px; }
+      #guestWarning { color:#a52e3c; font-size:14px; font-weight:700; }
+      .guest-buttons { display:grid; grid-template-columns:1fr 1.6fr; gap:8px; margin-top:14px; }
+      .guest-buttons .btn { margin:0; padding:10px 6px; }
     </style>
   </head>
   <body>
@@ -404,6 +422,25 @@
         </section>
       </div>
     </main>
+    <dialog id="guestDialog" aria-labelledby="guestHeading">
+      <form id="guestForm" onsubmit="saveMemberGuests(event)" novalidate>
+        <h2 id="guestHeading">友人数を変更</h2>
+        <p id="guestEvent"></p>
+        <label for="guestCount">友人数（本人を除く）</label>
+        <div class="guest-stepper">
+          <button id="guestMinus" type="button" aria-label="友人を1人減らす" onclick="stepGuestCount(-1)">−</button>
+          <input id="guestCount" type="number" required inputmode="numeric" min="0" step="1" aria-describedby="guestTotal guestInfo guestWarning" oninput="showGuestTotal()">
+          <button id="guestPlus" type="button" aria-label="友人を1人増やす" onclick="stepGuestCount(1)">＋</button>
+        </div>
+        <p id="guestTotal" aria-live="polite"></p>
+        <p id="guestInfo"></p>
+        <div id="guestWarning" role="alert"></div>
+        <div class="guest-buttons">
+          <button type="button" id="guestClose" class="btn" onclick="guestDialog.close()">閉じる</button>
+          <button type="submit" id="guestSave" class="btn primary">友人数を保存</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="contactDialog" aria-labelledby="noteRecipient">
       <h2 id="noteRecipient"></h2>
       <p id="noteEvent"></p>
@@ -542,6 +579,97 @@
           ? '<a class="btn line" href="' + esc(line) + '" target="_blank" rel="noopener noreferrer">📱 LINEを開く</a>'
           : '<span class="muted">LINE URLを確認してください</span>');
       }
+
+      const guestDialog = document.getElementById("guestDialog");
+      const guestField = document.getElementById("guestCount");
+      let guestEdit = null;
+      function guestButton(r) {
+        if (!["yes","waitlist","maybe"].includes(r.status)) return "";
+        return '<button type="button" class="btn guest-edit" data-response="'+esc(r.id)+'" onclick="editMemberGuests(this.dataset.response)">' +
+          '友人 '+Number(r.guest_count || 0)+'人<span>変更</span></button>';
+      }
+      function editMemberGuests(id) {
+        const r = D.responses.find(row => row.id === id);
+        const e = r && eventById(r.event_id);
+        if (!e || !["yes","waitlist","maybe"].includes(r.status)) return;
+        const totalCap = Number(e.capacity ?? 20);
+        const memberCap = Math.min(totalCap, Number(e.member_capacity ?? totalCap));
+        const before = Number(r.guest_count || 0);
+        const confirmed = r.status === "yes";
+        const occupied = list => list.reduce((n, item) => n + 1 + Number(item.guest_count || 0), 0);
+        const members = occupied(D.responses.filter(x => x.event_id === e.id && x.status === "yes"));
+        const visitors = occupied(D.visitors.filter(x => x.event_id === e.id && x.status === "approved" && !x.waitlist));
+        const room = Math.max(0, Math.min(memberCap - members, totalCap - members - visitors));
+        const max = confirmed ? before + room : Math.max(before, memberCap - 1);
+        guestEdit = {id, event_id:e.id, member_id:r.member_id, status:r.status, before, max, saving:false};
+        document.getElementById("guestHeading").textContent =
+          (r.attendance_members?.display_name || r.display_name || "メンバー") + "さんの友人数を変更";
+        document.getElementById("guestEvent").textContent = [e.event_date, String(e.start_time).slice(0,5), e.venue, e.title].filter(Boolean).join("　");
+        document.getElementById("guestInfo").textContent = confirmed
+          ? (room ? "あと"+room+"人追加できます。" : "現在、追加できる空き枠はありません。") +
+            (before ? "人数を減らすと、空き枠にキャンセル待ちの方が繰り上がる場合があります。" : "")
+          : "現在は"+(r.status==="maybe"?"未定":"キャンセル待ち")+"です。人数を減らすと、空き状況により参加確定になる場合があります。";
+        guestField.value = String(before);
+        guestField.max = String(max);
+        showGuestTotal();
+        guestDialog.showModal();
+      }
+      function stepGuestCount(change) {
+        if (!guestEdit || guestEdit.saving) return;
+        const n = guestField.valueAsNumber;
+        const base = Number.isInteger(n) ? n : guestEdit.before;
+        guestField.value = String(Math.max(0, Math.min(guestEdit.max, base + change)));
+        showGuestTotal();
+      }
+      function showGuestTotal() {
+        if (!guestEdit) return false;
+        const {before, max, saving} = guestEdit;
+        const n = guestField.valueAsNumber;
+        const valid = Number.isSafeInteger(n) && n >= 0 && n <= max;
+        document.getElementById("guestMinus").disabled = saving || n <= 0;
+        document.getElementById("guestPlus").disabled = saving || n >= max;
+        document.getElementById("guestTotal").textContent = valid
+          ? "本人1人 ＋ 友人"+n+"人 ＝ 合計"+(n+1)+"人" : "現在の友人数は"+before+"人です。";
+        document.getElementById("guestWarning").textContent = valid ? "" :
+          (n > max ? "この回で登録できる友人数は最大"+max+"人です。" : "0以上の整数を入力してください。");
+        guestField.setAttribute("aria-invalid", String(!valid));
+        guestField.disabled = saving;
+        const save = document.getElementById("guestSave");
+        save.disabled = saving || !valid || n === before;
+        save.textContent = saving ? "保存中…" : "友人数を保存";
+        document.getElementById("guestClose").disabled = saving;
+        return !save.disabled;
+      }
+      guestDialog.addEventListener("cancel", event => { if (guestEdit?.saving) event.preventDefault(); });
+      async function saveMemberGuests(event) {
+        event.preventDefault();
+        if (!showGuestTotal()) return;
+        const edit = guestEdit, n = guestField.valueAsNumber;
+        edit.saving = true;
+        showGuestTotal();
+        let result;
+        try {
+          result = await call("admin-update-member-guests", {
+            pin:P, id:edit.id, member_id:edit.member_id, event_id:edit.event_id,
+            status:edit.status, previous_count:edit.before, guest_count:n
+          });
+        } catch (error) {
+          edit.saving = false;
+          showGuestTotal();
+          document.getElementById("guestWarning").textContent = error.message;
+          return;
+        }
+        let message = "友人数を"+edit.before+"人から"+n+"人に変更しました。";
+        if (result.history_saved === false) message += "変更履歴の保存に失敗しました。";
+        try {
+          await load();
+        } catch {
+          message += "一覧を更新できませんでした。画面を再読み込みしてください。";
+        }
+        guestEdit = null;
+        guestDialog.close();
+        alert(message);
+      }
       function responseMember(r) {
         return (D.members || []).find((m) => m.id === r.member_id) || r.attendance_members || r;
       }
@@ -678,7 +806,7 @@
           const time=Number.isFinite(date)?new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(date)):"申請日時未記録";
           const rank=confirmed?"":'<span class="roster-status waiting">待機 '+(++waiting)+'番</span> ';
           const action=confirmed?"":'<button type="button" class="btn" '+(queueIndex<=0?'disabled':'')+' onclick="moveWaitlist(\''+eventId+'\',\''+r.kind+'\',\''+r.id+'\',-1)" aria-label="待機順を上げる">↑ 上へ</button><button type="button" class="btn" '+(queueIndex>=waitingRows.length-1?'disabled':'')+' onclick="moveWaitlist(\''+eventId+'\',\''+r.kind+'\',\''+r.id+'\',1)" aria-label="待機順を下げる">↓ 下へ</button>'+(canPromote?'<button type="button" class="btn primary" onclick="confirmApplicant(\''+r.kind+'\',\''+r.id+'\')">先頭の方を参加に追加</button>':'');
-          return '<div class="roster-row"><span class="roster-type '+r.kind+'">'+(member?"正規":"ビジター")+'</span><div class="roster-main"><b>'+esc(name)+(realName?'（'+esc(realName)+'）':"")+(Number(r.guest_count||0)?' ＋同伴'+Number(r.guest_count||0)+'人':"")+'</b><div class="muted">申請順 '+(index+1)+'・'+esc(time)+'</div></div><div class="roster-actions">'+(member?memberLine(responseMember(r)):visitorActions(r))+rank+'<span class="roster-status '+(confirmed?"confirmed":"waiting")+'">'+status+'</span>'+action+'</div></div>';
+          return '<div class="roster-row"><span class="roster-type '+r.kind+'">'+(member?"正規":"ビジター")+'</span><div class="roster-main"><b>'+esc(name)+(realName?'（'+esc(realName)+'）':"")+(Number(r.guest_count||0)?' ＋同伴'+Number(r.guest_count||0)+'人':"")+'</b><div class="muted">申請順 '+(index+1)+'・'+esc(time)+'</div>'+(member?guestButton(r):'')+'</div><div class="roster-actions">'+(member?memberLine(responseMember(r)):visitorActions(r))+rank+'<span class="roster-status '+(confirmed?"confirmed":"waiting")+'">'+status+'</span>'+action+'</div></div>';
         }).join("") || '<div class="muted" style="padding:10px 2px">参加申請はありません。</div>';
       }
       async function moveWaitlist(eventId,kind,id,direction) {
@@ -854,7 +982,7 @@
                 '\')">保存</button><button class="btn danger" onclick="delEvent(\'' +
                 e.id +
                 "')\">削除</button></div></details>" +
-                '<details data-view-key="responses-' + e.id + '" style="margin-top:12px"><summary style="cursor:pointer;font-weight:900;padding:10px 0">正規メンバーの出欠・コメントを変更（' +
+                '<details data-view-key="responses-' + e.id + '" style="margin-top:12px"><summary style="cursor:pointer;font-weight:900;padding:10px 0">正規メンバーの出欠・友人数・コメントを変更（' +
                 rs.length +
                 "名）</summary>" +
                 rs
@@ -881,7 +1009,7 @@
 (Number(r.guest_count || 0) > 0
                         ? " ＋ 友人" + Number(r.guest_count || 0) + "人"
                         : "") +
-                      '</b>' + memberLine(responseMember(r)) + '<select id="rs-' +
+                      '</b>' + guestButton(r) + memberLine(responseMember(r)) + '<select id="rs-' +
                       r.id +
                       '"><option value="yes" ' +
                       (r.status === "yes" ? "selected" : "") +
