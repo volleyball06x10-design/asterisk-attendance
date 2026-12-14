@@ -583,31 +583,33 @@
       const guestDialog = document.getElementById("guestDialog");
       const guestField = document.getElementById("guestCount");
       let guestEdit = null;
-      function guestButton(r) {
-        if (!["yes","waitlist","maybe"].includes(r.status)) return "";
-        return '<button type="button" class="btn guest-edit" data-response="'+esc(r.id)+'" onclick="editMemberGuests(this.dataset.response)">' +
+      function guestButton(r, visitor = false) {
+        const allowed = visitor ? ["approved","pending"] : ["yes","waitlist","maybe"];
+        if (!allowed.includes(r.status)) return "";
+        return '<button type="button" class="btn guest-edit" data-response="'+esc(r.id)+'" onclick="editMemberGuests(this.dataset.response,'+visitor+')">' +
           '友人 '+Number(r.guest_count || 0)+'人<span>変更</span></button>';
       }
-      function editMemberGuests(id) {
-        const r = D.responses.find(row => row.id === id);
+      function editMemberGuests(id, visitor = false) {
+        const r = (visitor ? D.visitors : D.responses).find(row => row.id === id);
         const e = r && eventById(r.event_id);
-        if (!e || !["yes","waitlist","maybe"].includes(r.status)) return;
+        if (!e || !(visitor ? ["approved","pending"] : ["yes","waitlist","maybe"]).includes(r.status)) return;
         const totalCap = Number(e.capacity ?? 20);
-        const memberCap = Math.min(totalCap, Number(e.member_capacity ?? totalCap));
+        const groupCap = Math.min(totalCap, Number((visitor ? e.visitor_capacity : e.member_capacity) ?? totalCap));
         const before = Number(r.guest_count || 0);
-        const confirmed = r.status === "yes";
+        const confirmed = visitor ? (r.status === "approved" && !r.waitlist) : r.status === "yes";
         const occupied = list => list.reduce((n, item) => n + 1 + Number(item.guest_count || 0), 0);
         const members = occupied(D.responses.filter(x => x.event_id === e.id && x.status === "yes"));
         const visitors = occupied(D.visitors.filter(x => x.event_id === e.id && x.status === "approved" && !x.waitlist));
-        const room = Math.max(0, Math.min(memberCap - members, totalCap - members - visitors));
-        const max = confirmed ? before + room : Math.max(before, memberCap - 1);
-        guestEdit = {id, event_id:e.id, member_id:r.member_id, status:r.status, before, max, saving:false};
+        const room = Math.max(0, Math.min(groupCap - (visitor ? visitors : members), totalCap - members - visitors));
+        const max = confirmed ? before + room : Math.max(before, groupCap - 1);
+        guestEdit = {id, visitor, waitlist:!!r.waitlist, event_id:e.id, member_id:r.member_id, status:r.status, before, max, saving:false};
         document.getElementById("guestHeading").textContent =
-          (r.attendance_members?.display_name || r.display_name || "メンバー") + "さんの友人数を変更";
+          (visitor ? "ビジター・" : "") + (r.attendance_members?.display_name || r.display_name || "メンバー") + "さんの友人数を変更";
         document.getElementById("guestEvent").textContent = [e.event_date, String(e.start_time).slice(0,5), e.venue, e.title].filter(Boolean).join("　");
         document.getElementById("guestInfo").textContent = confirmed
           ? (room ? "あと"+room+"人追加できます。" : "現在、追加できる空き枠はありません。") +
             (before ? "人数を減らすと、空き枠にキャンセル待ちの方が繰り上がる場合があります。" : "")
+          : visitor ? "現在は"+(r.waitlist ? "キャンセル待ち" : "承認待ち")+"です。人数を変更しても申請順は変わりません。"
           : "現在は"+(r.status==="maybe"?"未定":"キャンセル待ち")+"です。人数を減らすと、空き状況により参加確定になる場合があります。";
         guestField.value = String(before);
         guestField.max = String(max);
@@ -649,8 +651,9 @@
         showGuestTotal();
         let result;
         try {
-          result = await call("admin-update-member-guests", {
-            pin:P, id:edit.id, member_id:edit.member_id, event_id:edit.event_id,
+          result = await call(edit.visitor ? "admin-update-visitor-guests" : "admin-update-member-guests", {
+            pin:P, id:edit.id, event_id:edit.event_id,
+            ...(edit.visitor ? {waitlist:edit.waitlist} : {member_id:edit.member_id}),
             status:edit.status, previous_count:edit.before, guest_count:n
           });
         } catch (error) {
@@ -806,7 +809,7 @@
           const time=Number.isFinite(date)?new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(date)):"申請日時未記録";
           const rank=confirmed?"":'<span class="roster-status waiting">待機 '+(++waiting)+'番</span> ';
           const action=confirmed?"":'<button type="button" class="btn" '+(queueIndex<=0?'disabled':'')+' onclick="moveWaitlist(\''+eventId+'\',\''+r.kind+'\',\''+r.id+'\',-1)" aria-label="待機順を上げる">↑ 上へ</button><button type="button" class="btn" '+(queueIndex>=waitingRows.length-1?'disabled':'')+' onclick="moveWaitlist(\''+eventId+'\',\''+r.kind+'\',\''+r.id+'\',1)" aria-label="待機順を下げる">↓ 下へ</button>'+(canPromote?'<button type="button" class="btn primary" onclick="confirmApplicant(\''+r.kind+'\',\''+r.id+'\')">先頭の方を参加に追加</button>':'');
-          return '<div class="roster-row"><span class="roster-type '+r.kind+'">'+(member?"正規":"ビジター")+'</span><div class="roster-main"><b>'+esc(name)+(realName?'（'+esc(realName)+'）':"")+(Number(r.guest_count||0)?' ＋同伴'+Number(r.guest_count||0)+'人':"")+'</b><div class="muted">申請順 '+(index+1)+'・'+esc(time)+'</div>'+(member?guestButton(r):'')+'</div><div class="roster-actions">'+(member?memberLine(responseMember(r)):visitorActions(r))+rank+'<span class="roster-status '+(confirmed?"confirmed":"waiting")+'">'+status+'</span>'+action+'</div></div>';
+          return '<div class="roster-row"><span class="roster-type '+r.kind+'">'+(member?"正規":"ビジター")+'</span><div class="roster-main"><b>'+esc(name)+(realName?'（'+esc(realName)+'）':"")+(Number(r.guest_count||0)?' ＋同伴'+Number(r.guest_count||0)+'人':"")+'</b><div class="muted">申請順 '+(index+1)+'・'+esc(time)+'</div>'+guestButton(r,!member)+'</div><div class="roster-actions">'+(member?memberLine(responseMember(r)):visitorActions(r))+rank+'<span class="roster-status '+(confirmed?"confirmed":"waiting")+'">'+status+'</span>'+action+'</div></div>';
         }).join("") || '<div class="muted" style="padding:10px 2px">参加申請はありません。</div>';
       }
       async function moveWaitlist(eventId,kind,id,direction) {
@@ -1105,7 +1108,7 @@
                       (Number(v.guest_count || 0) > 0
                         ? " ＋ 同伴" + Number(v.guest_count || 0) + "人"
                         : "") +
-                      '</div><div class="statusline">' +
+                      '</div>' + guestButton(v,true) + '<div class="statusline">' +
                       (v.status === "approved"
                         ? '<span style="background:#dff7e8;color:#08733f;padding:6px 10px;border-radius:999px">✅ 参加確定済み</span>'
                         : v.status === "pending"
@@ -1182,11 +1185,7 @@
                       v.id +
                       '" value="' +
                       esc(line) +
-                      '" aria-label="LINE URL" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" placeholder="LINE URL"><input id="vgu-' +
-                      v.id +
-                      '" type="number" min="0" value="' +
-                      Number(v.guest_count || 0) +
-                      '" placeholder="同伴人数"></div><textarea id="vco-' +
+                      '" aria-label="LINE URL" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" placeholder="LINE URL"></div><textarea id="vco-' +
                       v.id +
                       '" placeholder="コメント">' +
                       esc(v.comment || "") +
@@ -1444,7 +1443,6 @@
             desired_position: document.getElementById("vp-" + id).value,
             previous_line_url: v.line_url ?? "",
             ...(changed ? { contact: line, line_url: line } : {}),
-            guest_count: +document.getElementById("vgu-" + id).value,
             comment: document.getElementById("vco-" + id).value,
           });
           await load();

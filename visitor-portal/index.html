@@ -225,6 +225,20 @@
       .visitor-message, .message-summary { padding:12px; border:1px solid #f0ce81; border-radius:12px; margin:12px 0; background:#fffaeb; color:#533a00; overflow-wrap:anywhere; }
       .visitor-message p { white-space:pre-wrap; margin:6px 0; }
       .message-summary a { display:block; padding:7px 0; font-size:15px; color:#214bc6; }
+
+      .guest-box { min-width:0; font-size:16px; color:#172033; }
+      .guest-controls { display:grid; grid-template-columns:46px minmax(0,1fr) 46px; align-items:center; gap:9px; max-width:300px; margin:8px 0; }
+      .guest-controls button, .guest-controls input { min-width:0; box-sizing:border-box; height:46px; margin:0; border-radius:10px; text-align:center; font:700 21px/1 system-ui,sans-serif; }
+      .guest-controls button { color:#234bbd; background:#e5edff; border:1px solid #c4d3fa; cursor:pointer; }
+      .guest-box button:disabled { opacity:.48; cursor:default; }
+      .guest-total { display:block; font-weight:700; color:#244688; font-size:15px; }
+      .guest-tip { color:#45566d; font-size:14px; margin:5px 0; }
+      .guest-total.invalid { color:#ab3026; }
+      .guest-box .btn { font-size:15px; min-height:44px; }
+      .guest-edit { margin:6px 0; }
+      .guest-edit summary { font-size:15px; }
+      .guest-edit .guest-box { background:#f6f9ff; padding:10px 12px 14px; margin-top:8px; border-radius:12px; }
+      .guest-edit label { margin-top:0; }
     </style>
   </head>
   <body>
@@ -537,12 +551,64 @@
         dateSearch.value = "";
         render();
       }
+
+      function visitorRoom(e) {
+        const members = Number(data.member_counts?.[e.id] || 0);
+        const visitors = Number(data.visitor_counts?.[e.id] || 0);
+        const capacity = Number(e.capacity ?? 20);
+        return Math.max(0, Math.min(capacity - members - visitors, Number(e.visitor_capacity ?? capacity) - visitors));
+      }
       function fullFor(e) {
-        return (
-          Number(data.member_counts?.[e.id] || 0) +
-            Number(data.visitor_counts?.[e.id] || 0) >=
-          Number(e.capacity)
-        );
+        return visitorRoom(e) === 0;
+      }
+      function guestControl(e, visitor = null) {
+        const editing = !!visitor;
+        const before = Number(visitor?.guest_count || 0);
+        const confirmed = editing && visitor.status === "approved" && !visitor.waitlist;
+        const id = (editing ? "edit-guests-" : "guest-count-") + (visitor?.id || e.id);
+        const field = esc(id);
+        const limit = Math.max(before, Math.min(Number(e.capacity ?? 20), Number(e.visitor_capacity ?? e.capacity ?? 20)) - 1);
+        const ready = !!data.member_counts && !!data.visitor_counts && !!e.id;
+        const room = visitorRoom(e);
+        const max = confirmed && ready ? Math.min(limit, before + room) : limit;
+        const hint = !editing ? "全員分の空きがない場合は、キャンセル待ちになります。" :
+          !confirmed ? "人数を変更しても申請順は変わりません。" :
+          !ready ? "空き枠の範囲で追加できます。" :
+          (max > before ? "あと"+(max-before)+"人追加できます。" : "現在、追加できる空き枠はありません。");
+        return '<div class="guest-box">' +
+          '<label for="'+field+'">友人数（本人を除く）</label>' +
+          '<div class="guest-controls">' +
+          '<button type="button" id="minus-'+field+'" aria-label="友人を1人減らす" data-field="'+field+'" onclick="adjustGuests(this.dataset.field,-1)"'+(before===0?" disabled":"")+'>−</button>' +
+          '<input id="'+field+'" type="number" step="1" min="0" max="'+max+'" inputmode="numeric" value="'+before+'" data-before="'+before+'" required aria-describedby="total-'+field+' hint-'+field+'" oninput="refreshGuests(this)">' +
+          '<button type="button" id="plus-'+field+'" aria-label="友人を1人増やす" data-field="'+field+'" onclick="adjustGuests(this.dataset.field,1)"'+(before>=max?" disabled":"")+'>＋</button></div>' +
+          '<output id="total-'+field+'" class="guest-total" for="'+field+'" aria-live="polite">'+guestTotal(before)+'</output>' +
+          '<p class="guest-tip" id="hint-'+field+'">'+hint+'</p>' +
+          (editing ? '<button type="button" id="save-'+field+'" data-id="'+esc(visitor.id)+'" class="btn primary" onclick="updateGuests(this.dataset.id, this)" disabled>友人数を保存</button>' : "") +
+          '</div>';
+      }
+      function guestTotal(n) {
+        return "本人1人 ＋ 友人"+n+"人 ＝ 合計"+(n+1)+"人";
+      }
+      function refreshGuests(field) {
+        const n = field.valueAsNumber, max = Number(field.max);
+        const valid = Number.isSafeInteger(n) && n >= 0 && n <= max;
+        const total = document.getElementById("total-" + field.id);
+        total.textContent = valid ? guestTotal(n) : "友人数は0〜"+max+"人の整数で入力してください。";
+        total.classList.toggle("invalid", !valid);
+        field.setAttribute("aria-invalid", String(!valid));
+        document.getElementById("minus-"+field.id).disabled = field.disabled || n <= 0;
+        document.getElementById("plus-"+field.id).disabled = field.disabled || n >= max;
+        if (field.id.startsWith("edit-guests-"))
+          document.getElementById("save-"+field.id).disabled = field.disabled || !valid || n === Number(field.dataset.before);
+        return valid;
+      }
+      function adjustGuests(id, step) {
+        const field = document.getElementById(id);
+        if (!field || field.disabled) return;
+        const n = field.valueAsNumber;
+        const before = Number.isInteger(n) ? n : Number(field.dataset.before);
+        field.value = String(Math.max(0, Math.min(Number(field.max), before + step)));
+        refreshGuests(field);
       }
       function appStatus(s) {
         return (
@@ -637,12 +703,13 @@
                   esc(v.status || "") +
                   '">' +
                   esc(v.waitlist ? "キャンセル待ち" : appStatus(v.status)) +
-                  "</span></div><div><b>友人人数：</b>" +
+                  "</span></div><div><b>友人数：</b>" +
                   Number(v.guest_count || 0) +
                   "人</div><div><b>コメント：</b>" +
                   esc(v.comment || "なし") +
                   "</div>" + visitorContactSection(a) +
-                  (["pending", "approved"].includes(v.status) && a.event?.event_date >= todayJP() && (a.token || a.lookupAuth) ? '<details><summary class="btn secondary">友人人数を変更</summary><label for="edit-guests-' + esc(v.id) + '">変更後の友人人数（本人を除く合計）</label><input id="edit-guests-' + esc(v.id) + '" type="number" min="0" step="1" inputmode="numeric" value="' + Number(v.guest_count || 0) + '"><p class="muted">招待人数に上限はありません。定員の範囲で追加できます。</p><button type="button" class="btn primary" onclick="updateGuests(&#39;' + esc(v.id) + '&#39;, this)">友人人数を保存</button></details>' : "") +
+                  (["pending","approved"].includes(v.status) && a.event?.event_date >= todayJP() && (a.token || a.lookupAuth)
+                    ? '<details class="guest-edit"><summary class="btn secondary">友人数を変更</summary>' + guestControl(a.event, v) + '</details>' : "") +
                   cancelButton +
                   (["pending", "approved"].includes(v.status) && a.event?.event_date <= todayJP() ? '<p class="muted">本人によるキャンセルは前日までです。当日は代表者へ連絡してください。</p>' : "") +
                   "</div>"
@@ -677,30 +744,40 @@
         }
       }
 
+
       async function updateGuests(id, button) {
-        const application = [...apps, ...lookupApps].find((a) => a.visitor?.id === id);
-        if (!application) return;
-        const guest_count = Number(document.getElementById("edit-guests-" + id).value);
-        if (!Number.isSafeInteger(guest_count) || guest_count < 0)
-          return alert("友人人数は0以上の整数で入力してください");
-        button.disabled = true;
+        const application = [...apps, ...lookupApps].find(a => a.visitor?.id === id);
+        if (!application || button.disabled) return;
+        const field = document.getElementById("edit-guests-" + id);
+        if (!refreshGuests(field) || button.disabled) return;
+        const v = application.visitor, count = field.valueAsNumber, before = Number(v.guest_count || 0);
+        const auth = application.token ? { visitor_token:application.token } : application.lookupAuth;
+        if (!auth) return;
+        field.disabled = true;
+        refreshGuests(field);
+        button.textContent = "保存中…";
         try {
-          const auth = application.token
-            ? { visitor_token: application.token }
-            : { visitor_id: id, ...application.lookupAuth };
-          await api("visitor-update-guests", { ...auth, guest_count });
-          const lookupAuth = lookupApps.find((a) => a.lookupAuth)?.lookupAuth;
-          if (lookupAuth) {
-            const result = await api("visitor-lookup", lookupAuth);
-            lookupApps = (result.applications || []).map((a) => ({ ...a, lookupAuth }));
-          }
-          await loadApps();
+          await api("visitor-update-guests", {
+            ...auth, visitor_id:id, event_id:application.event.id,
+            status:v.status, waitlist:!!v.waitlist, previous_count:before, guest_count:count
+          });
+        } catch (error) {
+          field.disabled = false;
+          refreshGuests(field);
+          button.textContent = "友人数を保存";
+          alert(error.message);
+          return;
+        }
+        for (const a of [...apps, ...lookupApps]) {
+          if (a.visitor?.id === id) a.visitor.guest_count = count;
+        }
+        const message = "友人数を"+before+"人から"+count+"人に変更しました。";
+        try {
           await boot();
-          alert("友人人数を変更しました");
-        } catch (e) {
-          alert(e.message);
-        } finally {
-          button.disabled = false;
+          renderApps();
+          alert(message);
+        } catch {
+          alert(message+"最新の空き状況は再読み込みしてご確認ください。");
         }
       }
       async function cancelApp(id) {
@@ -829,7 +906,7 @@
                 e.id +
                 '" value="' +
                 esc(p.display_name || "") +
-                '"></div><div><label>友人の人数</label><input id="guest-count-' + e.id + '" type="number" min="0" step="1" inputmode="numeric" value="0"><p class="muted">招待人数の上限はありません。申請後も申請状況から人数を変更できます。</p></div><div><label>性別</label><select id="gender-' +
+                '"></div>' + guestControl(e) + '<div><label>性別</label><select id="gender-' +
                 e.id +
                 '"><option value="">選択してください</option><option value="男子" ' +
                 (p.gender === "男子" ? "selected" : "") +
@@ -868,7 +945,9 @@
       function copyProfile(id) {
         const p = profile();
         document.getElementById("name-" + id).value = p.display_name || "";
-        document.getElementById("guest-count-" + id).value = p.guest_count || 0;
+        const guests = document.getElementById("guest-count-" + id);
+        guests.value = p.guest_count || 0;
+        refreshGuests(guests);
         document.getElementById("gender-" + id).value = p.gender || "";
         document.getElementById("age-" + id).value = p.age || "";
         document.getElementById("history-" + id).value =
@@ -879,9 +958,11 @@
         checkLine(document.getElementById("line-" + id), true);
       }
       async function apply(id, waitlist = false) {
+        const guests = document.getElementById("guest-count-" + id);
+        if (!refreshGuests(guests)) { guests.focus(); return; }
         const p = {
           display_name: document.getElementById("name-" + id).value.trim(),
-          guest_count: Number(document.getElementById("guest-count-" + id).value || 0),
+          guest_count: guests.valueAsNumber,
           gender: document.getElementById("gender-" + id).value,
           age: Number(document.getElementById("age-" + id).value),
           volleyball_history: document
@@ -972,6 +1053,7 @@
           }
         });
           render();
+          renderApps();
         } catch (e) {
           events.innerHTML =
             '<div class="box">日程の読み込みに失敗しました。</div>';
